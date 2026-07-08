@@ -163,6 +163,10 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
         }));
     }
 
+    std::vector<float> pencere;
+    const size_t PENCERE_BOYUTU = 10;
+    bool referans_ayarla = true;
+
     while (true)
         {
         cap >> kare;
@@ -170,6 +174,15 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
 
         toplam_frame++;
         cv::cvtColor(kare, simdiki_gri, cv::COLOR_BGR2GRAY);
+        if(referans_ayarla)
+        {
+            cudaMemcpy(d_onceki, simdiki_gri.data, resim_boyutu, cudaMemcpyHostToDevice);
+            referans_ayarla = false;
+            pencere.clear();
+            onceki_ssim_skoru = 1.0f;
+            continue;
+        }
+        
         cudaMemcpy(d_simdiki, simdiki_gri.data, resim_boyutu, cudaMemcpyHostToDevice);
         kernel<<<grids, blocks>>>(d_onceki, d_simdiki, d_ssim_haritasi, genislik, yukseklik);
         cudaMemcpy(h_ssim_haritasi, d_ssim_haritasi, harita_boyutu, cudaMemcpyDeviceToHost);
@@ -177,18 +190,47 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
         cv::Scalar ort_ssim_scalar = cv::mean(ssim_matrisi);
         float ortalama_ssim = ort_ssim_scalar[0];
 
-        if (ortalama_ssim < 0.7f && (onceki_ssim_skoru - ortalama_ssim) > 0.08f)
+        pencere.push_back(ortalama_ssim);
+        if(pencere.size() > PENCERE_BOYUTU)
         {
-            std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
+            pencere.erase(pencere.begin());
+        }
+
+        if(pencere.size() == PENCERE_BOYUTU)
+        {
+            float toplam = 0.0f;
+            for (float v : pencere) toplam += v;
+            float mu = toplam / PENCERE_BOYUTU;
             
-            {
+            float varyans_toplam = 0.0f;
+            for (float v : pencere) varyans_toplam += (v - mu) * (v - mu);
+            float sigma_kare = varyans_toplam / PENCERE_BOYUTU;
+
+            float d = mu / (mu + sigma_kare);
+
+            if(d<0.9f){
+                std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | d Skoru: " << d << " | SSIM: " << ortalama_ssim << std::endl;
+
+                {
                 std::lock_guard<std::mutex> lock(kuyruk_mutexi);
                 disk_kuyrugu.push({toplam_frame, kare.clone()});
             }
             kuyruk_sinyali.notify_one();
+            referans_ayarla = true;
+            }
         }
+        // if (ortalama_ssim < 0.7f && (onceki_ssim_skoru - ortalama_ssim) > 0.08f)
+        // {
+        //     std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
+            
+        //     {
+        //         std::lock_guard<std::mutex> lock(kuyruk_mutexi);
+        //         disk_kuyrugu.push({toplam_frame, kare.clone()});
+        //     }
+        //     kuyruk_sinyali.notify_one();
+        // }
         onceki_ssim_skoru = ortalama_ssim;
-        cudaMemcpy(d_onceki, d_simdiki, resim_boyutu, cudaMemcpyDeviceToDevice);
+        // cudaMemcpy(d_onceki, d_simdiki, resim_boyutu, cudaMemcpyDeviceToDevice);
     }
 
     {
