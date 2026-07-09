@@ -10,8 +10,6 @@
 #include <condition_variable>
 #include <omp.h>
 
-// ssim'de 0.7 altına düşülürse sahne değişti demek
-
 #define C1 6.5025f
 #define C2 58.5225f
 
@@ -95,7 +93,7 @@ int main(){
     size_t resim_boyutu = genislik * yukseklik * sizeof(unsigned char);
     size_t harita_boyutu = genislik * yukseklik * sizeof(float);
 
-    unsigned char *d_onceki, *d_simdiki; // d: device(ekran karti)
+    unsigned char *d_onceki, *d_simdiki;
     float *d_ssim_haritasi;
 
     cudaMalloc(&d_onceki, resim_boyutu);
@@ -130,8 +128,14 @@ int main(){
     std::vector<cv::Mat> yakalanan_kareler;
     std::vector<int> yakalanan_frame_numaralari;
 
+    cv::namedWindow("HUD", cv::WINDOW_NORMAL);
+    cv::resizeWindow("HUD", 800, 600);
+    int hud_sayac = 0;
 
-std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
+    yakalanan_kareler.push_back(kare.clone());
+    yakalanan_frame_numaralari.push_back(toplam_frame);
+
+    std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
     std::mutex kuyruk_mutexi;
     std::condition_variable kuyruk_sinyali;
     bool video_bitti_mi = false;
@@ -164,7 +168,7 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
     }
 
     while (true)
-        {
+    {
         cap >> kare;
         if (kare.empty()) break;
 
@@ -177,7 +181,7 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
         cv::Scalar ort_ssim_scalar = cv::mean(ssim_matrisi);
         float ortalama_ssim = ort_ssim_scalar[0];
 
-        if (ortalama_ssim < 0.7f && (onceki_ssim_skoru - ortalama_ssim) > 0.08f)
+        if (ortalama_ssim < 0.75f && (onceki_ssim_skoru - ortalama_ssim) > 0.04f)
         {
             std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
             
@@ -186,7 +190,26 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
                 disk_kuyrugu.push({toplam_frame, kare.clone()});
             }
             kuyruk_sinyali.notify_one();
+
+            yakalanan_kareler.push_back(kare.clone());
+            yakalanan_frame_numaralari.push_back(toplam_frame);
+            hud_sayac = 15;
         }
+
+        cv::Mat hud_kare = kare.clone();
+        cv::putText(hud_kare, "Anlik SSIM: " + std::to_string(ortalama_ssim).substr(0, 4), cv::Point(30, 50), cv::FONT_HERSHEY_SIMPLEX, 1.0, cv::Scalar(0, 255, 0), 2);
+        cv::putText(hud_kare, "Frame: " + std::to_string(toplam_frame), cv::Point(30, 90), cv::FONT_HERSHEY_SIMPLEX, 1.0, cv::Scalar(255, 255, 0), 2);
+
+        if (hud_sayac > 0)
+        {
+            cv::putText(hud_kare, "SAHNE YAKALANDI!", cv::Point(30, 140), cv::FONT_HERSHEY_SIMPLEX, 1.2, cv::Scalar(0, 0, 255), 3);
+            cv::rectangle(hud_kare, cv::Point(0,0), cv::Point(hud_kare.cols, hud_kare.rows), cv::Scalar(0, 0, 255), 10);
+            hud_sayac--;
+        }
+
+        cv::imshow("HUD", hud_kare);
+        cv::waitKey(1);
+
         onceki_ssim_skoru = ortalama_ssim;
         cudaMemcpy(d_onceki, d_simdiki, resim_boyutu, cudaMemcpyDeviceToDevice);
     }
@@ -224,6 +247,25 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
             cv::imwrite(dosya_adi, yakalanan_kareler[i]);
         }
         std::cout << ">>> Tüm resimler kaydedildi" << std::endl;
+
+        int sutun = 4;
+        int satir = std::ceil((double)yakalanan_kareler.size() / sutun);
+        int h_w = 320;
+        int h_h = 180;
+        cv::Mat film_seridi(satir * h_h, sutun * h_w, CV_8UC3, cv::Scalar(40, 40, 40));
+        
+        for(size_t i = 0; i < yakalanan_kareler.size(); i++)
+        {
+            cv::Mat tmp;
+            cv::resize(yakalanan_kareler[i], tmp, cv::Size(h_w, h_h));
+            int r = i / sutun;
+            int c = i % sutun;
+            cv::Rect roi(c * h_w, r * h_h, h_w, h_h);
+            tmp.copyTo(film_seridi(roi));
+            cv::rectangle(film_seridi, roi, cv::Scalar(100, 100, 100), 1);
+        }
+        cv::imwrite("ozet_film_seridi.jpg", film_seridi);
+        std::cout << ">>> Film seridi ozeti diske kaydedildi." << std::endl;
     }
 
     // openmp versiyonu
