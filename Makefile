@@ -1,7 +1,7 @@
 NVCC = nvcc
 CXX = g++
 CXXFLAGS = -std=c++17 -fopenmp `pkg-config --cflags opencv4`
-LIBS = `pkg-config --libs opencv4` -lgomp
+LIBS = `pkg-config --libs opencv4` -L/usr/local/cuda/lib64 -lcudart -lgomp -lstdc++
 
 TARGET = main
 OBJS = src/cuda_kernels.o src/disk_writer.o src/scene_detector.o main.o
@@ -9,7 +9,7 @@ OBJS = src/cuda_kernels.o src/disk_writer.o src/scene_detector.o main.o
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	$(NVCC) -o $(TARGET) $(OBJS) $(LIBS)
+	$(CXX) -o $(TARGET) $(OBJS) $(LIBS)
 
 src/cuda_kernels.o: src/cuda_kernels.cu
 	$(NVCC) -c src/cuda_kernels.cu -o src/cuda_kernels.o -std=c++17

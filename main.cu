@@ -12,6 +12,7 @@ int main() {
 
     auto bitis = std::chrono::high_resolution_clock::now();
     std::chrono::duration<float, std::milli> toplam_sure = bitis - baslangic;
+
     float ortalama_fps = toplam_frame / (toplam_sure.count() / 1000.0f);
 
     std::cout << "====================================================" << std::endl;
