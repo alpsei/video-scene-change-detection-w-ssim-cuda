@@ -177,7 +177,7 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
         cv::Scalar ort_ssim_scalar = cv::mean(ssim_matrisi);
         float ortalama_ssim = ort_ssim_scalar[0];
 
-        if (ortalama_ssim < 0.7f && (onceki_ssim_skoru - ortalama_ssim) > 0.08f)
+        if (ortalama_ssim < 0.75f && (onceki_ssim_skoru - ortalama_ssim) > 0.04f)
         {
             std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
             
