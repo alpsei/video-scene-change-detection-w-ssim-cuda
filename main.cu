@@ -9,6 +9,7 @@
 #include <queue>
 #include <condition_variable>
 #include <omp.h>
+#include <utmpx.h>
 
 // ssim'de 0.7 altına düşülürse sahne değişti demek
 
@@ -124,7 +125,7 @@ int main(){
     std::cout << "----------------------------------------------------------" << std::endl;
     float onceki_ssim_skoru = 1.0f;
     //int son_kaydedilen_frame = -60;
-    auto baslangic = std::chrono::high_resolution_clock::now();
+    //auto baslangic = std::chrono::high_resolution_clock::now();
 
     cv::Mat ssim_matrisi(yukseklik, genislik, CV_32FC1, h_ssim_haritasi);
     std::vector<cv::Mat> yakalanan_kareler;
@@ -163,73 +164,8 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
         }));
     }
 
-    while (true)
-        {
-        cap >> kare;
-        if (kare.empty()) break;
-
-        toplam_frame++;
-        cv::cvtColor(kare, simdiki_gri, cv::COLOR_BGR2GRAY);
-        cudaMemcpy(d_simdiki, simdiki_gri.data, resim_boyutu, cudaMemcpyHostToDevice);
-        kernel<<<grids, blocks>>>(d_onceki, d_simdiki, d_ssim_haritasi, genislik, yukseklik);
-        cudaMemcpy(h_ssim_haritasi, d_ssim_haritasi, harita_boyutu, cudaMemcpyDeviceToHost);
-
-        cv::Scalar ort_ssim_scalar = cv::mean(ssim_matrisi);
-        float ortalama_ssim = ort_ssim_scalar[0];
-
-        if (ortalama_ssim < 0.75f && (onceki_ssim_skoru - ortalama_ssim) > 0.04f)
-        {
-            std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
-            
-            {
-                std::lock_guard<std::mutex> lock(kuyruk_mutexi);
-                disk_kuyrugu.push({toplam_frame, kare.clone()});
-            }
-            kuyruk_sinyali.notify_one();
-        }
-        onceki_ssim_skoru = ortalama_ssim;
-        cudaMemcpy(d_onceki, d_simdiki, resim_boyutu, cudaMemcpyDeviceToDevice);
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(kuyruk_mutexi);
-        video_bitti_mi = true;
-    }
-    kuyruk_sinyali.notify_all();
-
-    for (auto& t : havuz) {
-        if (t.joinable()) {
-            t.join();
-        }
-    }
-
-    auto bitis = std::chrono::high_resolution_clock::now();
-    std::chrono::duration<float, std::milli> toplam_sure = bitis - baslangic;
-
-    float ortalama_fps = toplam_frame / (toplam_sure.count() / 1000.0f);
-
-    std::cout << "====================================================" << std::endl;
-    std::cout << "Toplam islenen frame sayisi: " << toplam_frame << std::endl;
-    std::cout << "Toplam sure: " << toplam_sure.count() / 1000.0f << " | saniye" << std::endl;
-    std::cout << "Ortalama FPS: " << ortalama_fps << " | kare/saniye" << std::endl;
-    std::cout << "====================================================" << std::endl;
-
-    if(!yakalanan_kareler.empty())
-    {
-        std::cout << yakalanan_kareler.size() << " adet sahne diske kaydediliyor" << std::endl;
-        
-        for(size_t i = 0; i < yakalanan_kareler.size(); i++)
-        {
-            std::string dosya_adi = "sahne_degisimi_frame_" + std::to_string(yakalanan_frame_numaralari[i]) + ".jpg";
-            cv::imwrite(dosya_adi, yakalanan_kareler[i]);
-        }
-        std::cout << ">>> Tüm resimler kaydedildi" << std::endl;
-    }
-
-    // openmp versiyonu
-
     // while (true)
-    // {
+    //     {
     //     cap >> kare;
     //     if (kare.empty()) break;
 
@@ -242,14 +178,30 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
     //     cv::Scalar ort_ssim_scalar = cv::mean(ssim_matrisi);
     //     float ortalama_ssim = ort_ssim_scalar[0];
 
-    //     if (ortalama_ssim < 0.7f && (onceki_ssim_skoru - ortalama_ssim) > 0.08f)
+    //     if (ortalama_ssim < 0.75f && (onceki_ssim_skoru - ortalama_ssim) > 0.04f)
     //     {
-    //         std::cout << "Sahne degisti. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << " (RAM'de biriktiriliyor)" << std::endl;
-    //         yakalanan_kareler.push_back(kare.clone());
-    //         yakalanan_frame_numaralari.push_back(toplam_frame);
+    //         std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
+            
+    //         {
+    //             std::lock_guard<std::mutex> lock(kuyruk_mutexi);
+    //             disk_kuyrugu.push({toplam_frame, kare.clone()});
+    //         }
+    //         kuyruk_sinyali.notify_one();
     //     }
     //     onceki_ssim_skoru = ortalama_ssim;
     //     cudaMemcpy(d_onceki, d_simdiki, resim_boyutu, cudaMemcpyDeviceToDevice);
+    // }
+
+    // {
+    //     std::lock_guard<std::mutex> lock(kuyruk_mutexi);
+    //     video_bitti_mi = true;
+    // }
+    // kuyruk_sinyali.notify_all();
+
+    // for (auto& t : havuz) {
+    //     if (t.joinable()) {
+    //         t.join();
+    //     }
     // }
 
     // auto bitis = std::chrono::high_resolution_clock::now();
@@ -259,29 +211,80 @@ std::queue<std::pair<int, cv::Mat>> disk_kuyrugu;
 
     // std::cout << "====================================================" << std::endl;
     // std::cout << "Toplam islenen frame sayisi: " << toplam_frame << std::endl;
-    // std::cout << "Toplam sure (Video Isleme): " << toplam_sure.count() / 1000.0f << " | saniye" << std::endl;
+    // std::cout << "Toplam sure: " << toplam_sure.count() / 1000.0f << " | saniye" << std::endl;
     // std::cout << "Ortalama FPS: " << ortalama_fps << " | kare/saniye" << std::endl;
     // std::cout << "====================================================" << std::endl;
 
-    // if (!yakalanan_kareler.empty())
+    // if(!yakalanan_kareler.empty())
     // {
-    //     std::cout << yakalanan_kareler.size() << " adet sahne OpenMP ile diske yaziliyor..." << std::endl;
+    //     std::cout << yakalanan_kareler.size() << " adet sahne diske kaydediliyor" << std::endl;
         
-    //     omp_set_num_threads(20);
-
-    //     #pragma omp parallel for
-    //     for (int i = 0; i < (int)yakalanan_kareler.size(); i++)
+    //     for(size_t i = 0; i < yakalanan_kareler.size(); i++)
     //     {
     //         std::string dosya_adi = "sahne_degisimi_frame_" + std::to_string(yakalanan_frame_numaralari[i]) + ".jpg";
     //         cv::imwrite(dosya_adi, yakalanan_kareler[i]);
-            
-    //         #pragma omp critical
-    //         {
-    //             std::cout << "[OpenMP Thread " << omp_get_thread_num() << "] Frame " << yakalanan_frame_numaralari[i] << " kaydetti." << std::endl;
-    //         }
     //     }
-    //     std::cout << ">>> Tüm resimler OpenMP ile diske basildi!" << std::endl;
+    //     std::cout << ">>> Tüm resimler kaydedildi" << std::endl;
     // }
+
+    // openmp versiyonu
+    omp_set_num_threads(20);
+
+    auto baslangic = std::chrono::high_resolution_clock::now();
+
+    #pragma omp parallel
+    {
+        #pragma omp single
+        {
+            while (true)
+            {
+                cap >> kare;
+                if (kare.empty()) break;
+
+                toplam_frame++;
+                cv::cvtColor(kare, simdiki_gri, cv::COLOR_BGR2GRAY);
+                cudaMemcpy(d_simdiki, simdiki_gri.data, resim_boyutu, cudaMemcpyHostToDevice);
+                kernel<<<grids, blocks>>>(d_onceki, d_simdiki, d_ssim_haritasi, genislik, yukseklik);
+                cudaMemcpy(h_ssim_haritasi, d_ssim_haritasi, harita_boyutu, cudaMemcpyDeviceToHost);
+
+                cv::Scalar ort_ssim_scalar = cv::mean(ssim_matrisi);
+                float ortalama_ssim = ort_ssim_scalar[0];
+
+                if (ortalama_ssim < 0.75f && (onceki_ssim_skoru - ortalama_ssim) > 0.04f)
+                {
+                    std::cout << "Sahne degisti ve kaydedildi. Frame No: " << toplam_frame << " | SSIM Skoru: " << ortalama_ssim << std::endl;
+                    
+                    cv::Mat asenkron_kare = kare.clone();
+                    int asenkron_frame_no = toplam_frame;
+
+                    #pragma omp task firstprivate(asenkron_kare, asenkron_frame_no) untied
+                    {
+                        std::string dosya_adi = "sahne_degisimi_frame_" + std::to_string(asenkron_frame_no) + ".jpg";
+                        cv::imwrite(dosya_adi, asenkron_kare);
+                        
+                        #pragma omp critical
+                        {
+                            //std::cout << ">>> [Thread " << omp_get_thread_num() << "] Frame " << asenkron_frame_no << " diske yazildi." << std::endl;
+                            std::cout << ">>> [CPU Core: " << sched_getcpu() << "] Frame " << asenkron_frame_no << " diske yazildi." << std::endl;
+                        }
+                    }
+                }
+                onceki_ssim_skoru = ortalama_ssim;
+                cudaMemcpy(d_onceki, d_simdiki, resim_boyutu, cudaMemcpyDeviceToDevice);
+            }
+        } 
+    }
+
+    auto bitis = std::chrono::high_resolution_clock::now();
+    std::chrono::duration<float, std::milli> toplam_sure = bitis - baslangic;
+
+    float ortalama_fps = toplam_frame / (toplam_sure.count() / 1000.0f);
+
+    std::cout << "====================================================" << std::endl;
+    std::cout << "Toplam islenen frame sayisi: " << toplam_frame << std::endl;
+    std::cout << "Toplam sure: " << toplam_sure.count() / 1000.0f << " | saniye" << std::endl;
+    std::cout << "Ortalama FPS: " << ortalama_fps << " | kare/saniye" << std::endl;
+    std::cout << "====================================================" << std::endl;
 
     cudaFree(d_onceki);
     cudaFree(d_simdiki);
